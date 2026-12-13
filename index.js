@@ -35,7 +35,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function parseRes(r) {
   let j = {};
   try { j = await r.json(); } catch (e) {}
-  return { status: r.status, desc: j.description || '', result: j.result };
+  return {
+    status: r.status, desc: j.description || '', result: j.result,
+    retryAfter: j.parameters && j.parameters.retry_after
+  };
 }
 
 async function tg(method, payload) {
@@ -327,6 +330,7 @@ const MENU = {
   '📰 ব্লগার': 'blogs',
   '📢 গ্রুপ/চ্যানেল': 'targets',
   '📤 পোস্ট পাঠান': 'post',
+  '📣 সবাইকে মেসেজ': 'bc',
   '✅ ফরোয়ার্ড: চালু': 'toggle',
   '❌ ফরোয়ার্ড: বন্ধ': 'toggle',
   '🎨 বাটন সেটিংস': 'btns',
@@ -343,7 +347,7 @@ function menuKeyboard(forward) {
       [k('📤 পোস্ট পাঠান', 'success'),
        forward ? k('✅ ফরোয়ার্ড: চালু', 'success') : k('❌ ফরোয়ার্ড: বন্ধ', 'danger')],
       [k('🎨 বাটন সেটিংস', 'primary'), k('🎞 বাটন এনিমেশন', 'primary')],
-      [k('👁 টেস্ট পোস্ট', 'success')],
+      [k('📣 সবাইকে মেসেজ', 'danger'), k('👁 টেস্ট পোস্ট', 'success')],
       [k('🛠 এডমিন প্যানেল', 'danger')]
     ],
     resize_keyboard: true,
@@ -365,6 +369,40 @@ async function showMenu() {
       '📢 গ্রুপ/চ্যানেল: ' + Object.keys(s.targets).length,
     reply_markup: menuKeyboard(s.forward)
   });
+}
+
+// সব ইউজারকে মেসেজ (ব্রডকাস্ট)
+let broadcasting = false;
+async function broadcast(method, messageId) {
+  if (broadcasting) return say('⏳ আগের ব্রডকাস্ট এখনো চলছে।');
+  broadcasting = true;
+  try {
+    const users = (await db.collection('users').get()).docs.map(d => d.id);
+    await say('⏳ ' + users.length + ' জন ইউজারকে পাঠানো হচ্ছে...');
+    let ok = 0, blocked = 0, failed = 0;
+    for (const u of users) {
+      const payload = { chat_id: u, from_chat_id: ADMIN_ID, message_id: messageId };
+      let r = await tg(method, payload);
+      if (r.status === 429) { // খুব দ্রুত হলে Telegram যতক্ষণ বলে অপেক্ষা
+        await sleep(((r.retryAfter || 1) + 1) * 1000);
+        r = await tg(method, payload);
+      }
+      if (r.status === 200) ok++;
+      else if (isBlocked(r)) {
+        blocked++;
+        await db.collection('users').doc(u).delete();
+      } else {
+        failed++;
+        console.log('broadcast failed:', u, r.desc);
+      }
+      await sleep(50);
+    }
+    await say('📣 <b>ব্রডকাস্ট শেষ</b>\n\n✅ পেয়েছে: ' + ok +
+      '\n🚫 বট ব্লক করেছে (তালিকা থেকে বাদ): ' + blocked +
+      '\n⚠️ ব্যর্থ: ' + failed);
+  } finally {
+    broadcasting = false;
+  }
 }
 
 async function showBlogs() {
@@ -519,6 +557,15 @@ async function runAdmin(data, message) {
     adminState = { type: 'post' };
     return say('যে পোস্ট পাঠাতে চান সেটা এখানে পাঠান বা ফরোয়ার্ড করুন।\n\nবাতিল: /cancel');
   }
+  if (cmd === 'bc') {
+    adminState = { type: 'broadcast' };
+    return say('সব ইউজারকে যে মেসেজ পাঠাতে চান সেটা পাঠান (লেখা, ছবি বা ভিডিও)।\n\nবাতিল: /cancel');
+  }
+  if (cmd === 'bfw' || cmd === 'bcp') {
+    // একই বাটনে দুইবার চাপলে যেন দুইবার না যায়
+    await tg('editMessageReplyMarkup', { chat_id: ADMIN_ID, message_id: message.message_id });
+    return broadcast(cmd === 'bfw' ? 'forwardMessage' : 'copyMessage', Number(arg));
+  }
   if (cmd === 'fw' || cmd === 'cp') {
     // একই বাটনে দুইবার চাপলে যেন দুইবার না যায়
     await tg('editMessageReplyMarkup', { chat_id: ADMIN_ID, message_id: message.message_id });
@@ -603,6 +650,14 @@ async function handleAdminInput(m) {
     return say('কীভাবে পাঠাবো?', [
       [cb('📤 ফরোয়ার্ড', 'fw:' + m.message_id), cb('📝 নাম ছাড়া কপি', 'cp:' + m.message_id)],
       BACK
+    ]);
+  }
+
+  if (state.type === 'broadcast') {
+    adminState = null;
+    return say('সব ইউজারকে পাঠাবেন?', [
+      [cb('📤 ফরোয়ার্ড', 'bfw:' + m.message_id), cb('📝 নাম ছাড়া কপি', 'bcp:' + m.message_id)],
+      [cb('❌ বাতিল', 'menu')]
     ]);
   }
 
