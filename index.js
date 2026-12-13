@@ -15,17 +15,17 @@ const db = admin.firestore();
 const TOKEN = process.env.TOKEN;
 const SECRET = process.env.SECRET;
 const BLOG = 'https://imocall9.blogspot.com';
-const FEED = BLOG + '/feeds/posts/default?alt=json&max-results=5';
-const TOPIC = BLOG + '/feeds/posts/default';
 const HUB = 'https://pubsubhubbub.appspot.com/subscribe';
 const API = 'https://api.telegram.org/bot' + TOKEN;
+
+const ADMIN_ID = '8404401644';
 
 // ===== আপনার লিংকগুলো এখানে বদলাতে পারবেন =====
 const HOWTO_LINK = 'https://t.me/mmjhbvj/7';
 const SUPPORT_ID = '@Xxx9877_bot';
 const SUPPORT_LINK = 'https://t.me/Xxx9877_bot';
 const CHANNEL_LINK = 'https://t.me/+B5O0rSHQEjVhZWY1';
-const GROUP_LINK = 'https://t.me/sex_group14'; // ফাঁকা রাখলে গ্রুপের অংশ দেখাবে না
+const GROUP_LINK = 'https://t.me/new_group14'; // ফাঁকা রাখলে গ্রুপের অংশ দেখাবে না
 const ALWAYS_USE_POST_LINK = false; // true দিলে "ফুল ভিডিও" লিংকে সবসময় পোস্টের লিংক বসবে
 // ================================================
 
@@ -53,6 +53,24 @@ function isBlocked(res) {
 
 async function sendText(chat, text) {
   return tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML' });
+}
+
+// ---------- সেটিংস (Firestore) ----------
+const settingsRef = () => db.doc('config/settings');
+
+async function getSettings() {
+  const snap = await settingsRef().get();
+  const d = snap.exists ? snap.data() : {};
+  return {
+    blogs: d.blogs || [BLOG],
+    targets: d.targets || {},   // গ্রুপ/চ্যানেল: { chatId: নাম }
+    forward: d.forward === true, // শুরুতে বন্ধ থাকে
+    emoji: d.emoji || {}        // বাটনের এনিমেশন ইমোজি
+  };
+}
+
+async function saveSettings(s) {
+  await settingsRef().set(s);
 }
 
 // ---------- লেখা ও ছবি বের করা ----------
@@ -114,25 +132,35 @@ function row(...buttons) {
   return '<tg-button-row align="center">' + buttons.join('') + '</tg-button-row>';
 }
 
-function buildPost(e) {
-  const link = e.link.find(l => l.rel === 'alternate').href;
-  const html = (e.content && e.content.$t) || '';
-  let title = strip(e.title && e.title.$t);
-  if (!title) title = strip(html).slice(0, 60) || 'নতুন পোস্ট';
-  const videoLink = ALWAYS_USE_POST_LINK ? null : findVideoLink(html);
-  const target = videoLink || link;
+// বাটনের নাম, সাধারণ ইমোজি, চওড়া ও রং (success=সবুজ, danger=লাল, primary=নীল)
+const BUTTONS = {
+  video:   { icon: '🎦', label: 'ফুল ভিডিও লিংক',    pad: 6, style: 'danger' },
+  howto:   { icon: '🛂', label: 'ভিডিও দেখার নিয়ম', pad: 5 },
+  support: { icon: '💬', label: 'সাপোর্ট',            pad: 9 },
+  group:   { icon: '🔗', label: 'আড্ডা গ্রুপ',         pad: 8 },
+  channel: { icon: '♻️', label: 'বেকাপ চ্যানেল',      pad: 6 }
+};
 
+// এনিমেশন ইমোজি সেট থাকলে সাধারণ ইমোজির জায়গায় সেটা বসে
+function button(key, url, emoji) {
+  const b = BUTTONS[key];
+  const id = emoji && emoji[key];
+  const icon = id ? '<tg-emoji emoji-id="' + esc(id) + '">' + b.icon + '</tg-emoji>' : b.icon;
+  return row(btn(wide(icon + ' ' + b.label, b.pad), url, b.style));
+}
+
+function buildBody(target, emoji) {
   const LINE = '<p>━━━━━━━━━━━━━━━━━━━━</p>';
 
   let body =
     '<h3>🔥 FULL VIDEO UPDATE 🔥</h3>' +
     LINE +
     '<p>🎬 Full Video দেখুন নিচের লিংকে 👇</p>' +
-    row(btn(wide('🎦 ফুল ভিডিও লিংক', 6), target, 'success')) +
+    button('video', target, emoji) +
     '<p>🔥 ভিডিও দেখার নিয়ম ⤵️</p>' +
-    row(btn(wide('🛂 ভিডিও দেখার নিয়ম', 5), HOWTO_LINK)) +
+    button('howto', HOWTO_LINK, emoji) +
     '<p>🤖 Support ID: ' + esc(SUPPORT_ID) + '</p>' +
-    row(btn(wide('💬 সাপোর্ট', 9), SUPPORT_LINK)) +
+    button('support', SUPPORT_LINK, emoji) +
     LINE +
     '<p>~~~~~I LOVE YOU ALL~~~~~</p>' +
     LINE +
@@ -141,7 +169,7 @@ function buildPost(e) {
   if (GROUP_LINK) {
     body +=
       '<p>💬 আড্ডা গ্রুপে যুক্ত হোন ⤵️</p>' +
-      row(btn(wide('🔗 আড্ডা গ্রুপ', 8), GROUP_LINK));
+      button('group', GROUP_LINK, emoji);
   }
 
   body +=
@@ -149,11 +177,26 @@ function buildPost(e) {
     '<p>📢 আমাদের সকল চ্যানেলের আপডেট পেতে যুক্ত থাকুন!</p>' +
     '<p>তাই নতুন নতুন ভিডিওর আপডেট পেতে অবশ্যই আমাদের এই চ্যানেলে জয়েন হয়ে থাকুন।</p>' +
     '<p>🔗 Channel Link:</p>' +
-    row(btn(wide('♻️ বেকাপ চ্যানেল', 6), CHANNEL_LINK)) +
+    button('channel', CHANNEL_LINK, emoji) +
     LINE +
     '<p>❤️ ধন্যবাদ সবাইকে আমাদের সাথে থাকার জন্য!</p>';
 
-  return { link, title, target, image: firstImage(e), body };
+  return body;
+}
+
+function buildPost(e, emoji) {
+  const link = e.link.find(l => l.rel === 'alternate').href;
+  const html = (e.content && e.content.$t) || '';
+  let title = strip(e.title && e.title.$t);
+  if (!title) title = strip(html).slice(0, 60) || 'নতুন পোস্ট';
+  const videoLink = ALWAYS_USE_POST_LINK ? null : findVideoLink(html);
+  const target = videoLink || link;
+
+  return {
+    link, title, target, image: firstImage(e),
+    body: buildBody(target, emoji),
+    plainBody: buildBody(target, {})
+  };
 }
 
 // ---------- পোস্ট পাঠানো ----------
@@ -200,6 +243,25 @@ async function richUpload(chat, post) {
 }
 
 async function sendPost(chat, post) {
+  let res = await sendRich(chat, post);
+  // এনিমেশন ইমোজি Telegram না নিলে সাধারণ ইমোজি দিয়ে পাঠাবে
+  if (res === 'fail' && post.body !== post.plainBody) {
+    post.body = post.plainBody;
+    res = await sendRich(chat, post);
+  }
+  if (res !== 'fail') return res;
+
+  // শেষ উপায়: সাধারণ মেসেজ
+  const r = await tg('sendMessage', {
+    chat_id: chat,
+    text: '📌 ' + post.title + '\n' + post.target,
+    reply_markup: { inline_keyboard: [[{ text: '🎦 ফুল ভিডিও লিংক', url: post.target }]] }
+  });
+  if (isBlocked(r)) return 'blocked';
+  return r.status === 200 ? 'ok' : 'error';
+}
+
+async function sendRich(chat, post) {
   let r;
 
   if (post.image) {
@@ -219,21 +281,240 @@ async function sendPost(chat, post) {
   if (isBlocked(r)) return 'blocked';
   console.log('sendRichMessage failed:', r.desc);
 
-  // শেষ উপায়: সাধারণ মেসেজ
-  r = await tg('sendMessage', {
-    chat_id: chat,
-    text: '📌 ' + post.title + '\n' + post.target,
-    reply_markup: { inline_keyboard: [[{ text: '▶️ ফুল ভিডিও', url: post.target }]] }
+  return 'fail';
+}
+
+// ---------- এডমিন প্যানেল ----------
+let adminState = null; // এডমিনের কাছ থেকে কী ইনপুটের অপেক্ষা
+
+const kb = rows => ({ inline_keyboard: rows });
+const cb = (text, data) => ({ text, callback_data: data });
+const BACK = [cb('⬅️ পেছনে', 'menu')];
+
+async function say(text, rows) {
+  return tg('sendMessage', {
+    chat_id: ADMIN_ID, text, parse_mode: 'HTML',
+    reply_markup: rows ? kb(rows) : undefined
   });
-  if (isBlocked(r)) return 'blocked';
-  return r.status === 200 ? 'ok' : 'error';
+}
+
+async function showMenu() {
+  adminState = null;
+  const s = await getSettings();
+  const users = (await db.collection('users').get()).size;
+  await say(
+    '🛠 <b>এডমিন প্যানেল</b>\n\n' +
+    '👤 ইউজার: ' + users + '\n' +
+    '📰 ব্লগ: ' + s.blogs.length + '\n' +
+    '📢 গ্রুপ/চ্যানেল: ' + Object.keys(s.targets).length,
+    [
+      [cb('📰 ব্লগার', 'blogs'), cb('📢 গ্রুপ/চ্যানেল', 'targets')],
+      [cb('📤 পোস্ট পাঠান', 'post')],
+      [cb(s.forward ? '✅ ফরোয়ার্ড: চালু' : '❌ ফরোয়ার্ড: বন্ধ', 'toggle')],
+      [cb('🎞 বাটন এনিমেশন', 'anim'), cb('👁 টেস্ট পোস্ট', 'test')]
+    ]
+  );
+}
+
+async function showBlogs() {
+  adminState = null;
+  const s = await getSettings();
+  const rows = s.blogs.map((b, i) => [cb('🗑 ' + b.replace(/^https?:\/\//, ''), 'bdel:' + i)]);
+  rows.push([cb('➕ নতুন ব্লগ যোগ করুন', 'badd')], BACK);
+  await say('📰 <b>ব্লগ তালিকা</b>\nমুছতে ব্লগের নামে চাপ দিন।', rows);
+}
+
+async function showTargets() {
+  adminState = null;
+  const s = await getSettings();
+  const rows = Object.entries(s.targets).map(([id, name]) => [cb('🗑 ' + name, 'tdel:' + id)]);
+  rows.push([cb('➕ যোগ করুন', 'tadd')], BACK);
+  await say('📢 <b>গ্রুপ/চ্যানেল তালিকা</b>\nমুছতে নামে চাপ দিন।', rows);
+}
+
+async function showAnim() {
+  adminState = null;
+  const s = await getSettings();
+  const rows = Object.entries(BUTTONS).map(([k, b]) =>
+    [cb((s.emoji[k] ? '✅ ' : '➕ ') + b.icon + ' ' + b.label, 'aset:' + k)]);
+  rows.push([cb('🗑 সব এনিমেশন মুছুন', 'aclear')], BACK);
+  await say('🎞 <b>বাটন এনিমেশন</b>\nবাটন বেছে নিন, তারপর একটা এনিমেটেড ইমোজি পাঠান।', rows);
+}
+
+async function addTarget(chat) {
+  const s = await getSettings();
+  s.targets[String(chat.id)] = chat.title || chat.username || String(chat.id);
+  await saveSettings(s);
+  await say('✅ যোগ হয়েছে: <b>' + esc(s.targets[String(chat.id)]) + '</b>');
+}
+
+// এডমিন বটকে গ্রুপ/চ্যানেলে যোগ করলে নিজে থেকেই তালিকায় উঠবে
+async function handleMember(u) {
+  const id = String(u.chat.id);
+  const status = u.new_chat_member.status;
+  if (u.chat.type === 'private') return;
+
+  if (status === 'left' || status === 'kicked') {
+    const s = await getSettings();
+    if (s.targets[id]) { delete s.targets[id]; await saveSettings(s); }
+  } else if (String(u.from.id) === ADMIN_ID &&
+             (status === 'administrator' || (status === 'member' && u.chat.type !== 'channel'))) {
+    await addTarget(u.chat);
+  }
+}
+
+async function handleCallback(q) {
+  await tg('answerCallbackQuery', { callback_query_id: q.id });
+  if (String(q.from.id) !== ADMIN_ID) return;
+  const [cmd, ...rest] = q.data.split(':');
+  const arg = rest.join(':');
+
+  if (cmd === 'menu') return showMenu();
+  if (cmd === 'blogs') return showBlogs();
+  if (cmd === 'targets') return showTargets();
+  if (cmd === 'anim') return showAnim();
+
+  if (cmd === 'badd') {
+    adminState = { type: 'blog' };
+    return say('ব্লগের লিংক পাঠান।\nযেমন: https://example.blogspot.com\n\nবাতিল: /cancel');
+  }
+  if (cmd === 'bdel') {
+    const s = await getSettings();
+    s.blogs.splice(Number(arg), 1);
+    await saveSettings(s);
+    return showBlogs();
+  }
+  if (cmd === 'tadd') {
+    adminState = { type: 'target' };
+    return say('বটকে আগে চ্যানেল/গ্রুপে <b>এডমিন</b> করুন।\nতারপর @username অথবা -100 দিয়ে শুরু চ্যাট আইডি পাঠান, অথবা চ্যানেলের একটা পোস্ট এখানে ফরোয়ার্ড করুন।\n\nবাতিল: /cancel');
+  }
+  if (cmd === 'tdel') {
+    const s = await getSettings();
+    delete s.targets[arg];
+    await saveSettings(s);
+    return showTargets();
+  }
+  if (cmd === 'toggle') {
+    const s = await getSettings();
+    s.forward = !s.forward;
+    await saveSettings(s);
+    return showMenu();
+  }
+  if (cmd === 'post') {
+    const s = await getSettings();
+    if (!s.forward) return say('❌ ফরোয়ার্ড বন্ধ আছে। আগে /admin থেকে চালু করুন।');
+    adminState = { type: 'post' };
+    return say('যে পোস্ট পাঠাতে চান সেটা এখানে পাঠান বা ফরোয়ার্ড করুন।\n\nবাতিল: /cancel');
+  }
+  if (cmd === 'fw' || cmd === 'cp') {
+    // একই বাটনে দুইবার চাপলে যেন দুইবার না যায়
+    await tg('editMessageReplyMarkup', { chat_id: ADMIN_ID, message_id: q.message.message_id });
+    const s = await getSettings();
+    if (!s.forward) return say('❌ ফরোয়ার্ড বন্ধ আছে।');
+    const method = cmd === 'fw' ? 'forwardMessage' : 'copyMessage';
+    let ok = 0;
+    const failed = [];
+    for (const [id, name] of Object.entries(s.targets)) {
+      const r = await tg(method, { chat_id: id, from_chat_id: ADMIN_ID, message_id: Number(arg) });
+      if (r.status === 200) ok++; else failed.push(esc(name) + ': ' + esc(r.desc));
+      await sleep(100);
+    }
+    return say('📤 পাঠানো হয়েছে: ' + ok + (failed.length ? '\n\n⚠️ ব্যর্থ:\n' + failed.join('\n') : ''));
+  }
+  if (cmd === 'aset' && BUTTONS[arg]) {
+    adminState = { type: 'emoji', key: arg };
+    return say('<b>' + BUTTONS[arg].label + '</b> বাটনের জন্য একটা এনিমেটেড ইমোজি পাঠান।\n\nবাতিল: /cancel');
+  }
+  if (cmd === 'aclear') {
+    const s = await getSettings();
+    s.emoji = {};
+    await saveSettings(s);
+    return showAnim();
+  }
+  if (cmd === 'test') {
+    const s = await getSettings();
+    if (!s.blogs.length) return say('আগে একটা ব্লগ যোগ করুন।');
+    const entries = await fetchEntries(s.blogs[0]);
+    if (!entries.length) return say('ব্লগে কোনো পোস্ট নেই।');
+    await sendPost(ADMIN_ID, buildPost(entries[0], s.emoji));
+  }
+}
+
+// এডমিনের পাঠানো ইনপুট (ব্লগ লিংক, চ্যানেল, পোস্ট, ইমোজি)
+async function handleAdminInput(m) {
+  const state = adminState;
+  const text = (m.text || '').trim();
+
+  if (state.type === 'blog') {
+    let url;
+    try {
+      url = new URL(/^https?:\/\//i.test(text) ? text : 'https://' + text).origin;
+      const entries = await fetchEntries(url);
+      const s = await getSettings();
+      if (s.blogs.includes(url)) return say('এই ব্লগ আগেই যোগ করা আছে।');
+      await markSeen(url, entries[0]); // পুরনো পোস্ট পাঠাবে না
+      s.blogs.push(url);
+      await saveSettings(s);
+      adminState = null;
+      await subscribeBlog(url);
+      return say('✅ ব্লগ যোগ হয়েছে: ' + esc(url), [BACK]);
+    } catch (e) {
+      console.log('add blog failed:', e.message);
+      return say('⚠️ এটা ব্লগার ব্লগ হিসেবে পড়া যাচ্ছে না। সঠিক লিংক দিন বা /cancel দিন।');
+    }
+  }
+
+  if (state.type === 'target') {
+    const origin = m.forward_origin;
+    const ref = origin && origin.chat ? origin.chat.id : text;
+    const r = await tg('getChat', { chat_id: ref });
+    if (r.status !== 200 || r.result.type === 'private') {
+      return say('⚠️ চ্যানেল/গ্রুপ পাওয়া যায়নি। বটকে এডমিন করে আবার পাঠান বা /cancel দিন।');
+    }
+    adminState = null;
+    return addTarget(r.result);
+  }
+
+  if (state.type === 'post') {
+    adminState = null;
+    return say('কীভাবে পাঠাবো?', [
+      [cb('📤 ফরোয়ার্ড', 'fw:' + m.message_id), cb('📝 নাম ছাড়া কপি', 'cp:' + m.message_id)],
+      BACK
+    ]);
+  }
+
+  if (state.type === 'emoji') {
+    const ent = (m.entities || []).find(x => x.type === 'custom_emoji');
+    if (!ent) return say('⚠️ এটা এনিমেটেড কাস্টম ইমোজি না। আবার পাঠান বা /cancel দিন।');
+    const test = await tg('sendRichMessage', {
+      chat_id: ADMIN_ID,
+      rich_message: { html: button(state.key, BLOG, { [state.key]: ent.custom_emoji_id }) }
+    });
+    if (test.status !== 200) {
+      return say('⚠️ Telegram এই ইমোজি নিচ্ছে না: ' + esc(test.desc));
+    }
+    const s = await getSettings();
+    s.emoji[state.key] = ent.custom_emoji_id;
+    await saveSettings(s);
+    adminState = null;
+    return say('✅ সেভ হয়েছে।', [[cb('🎞 আরেকটা সেট করুন', 'anim')], BACK]);
+  }
 }
 
 // ---------- ইউজারের কমান্ড ----------
 async function handleUpdate(update) {
+  if (update.callback_query) return handleCallback(update.callback_query);
+  if (update.my_chat_member) return handleMember(update.my_chat_member);
+
   const m = update.message;
-  if (!m || !m.text) return;
+  if (!m || m.chat.type !== 'private') return;
   const id = String(m.chat.id);
+
+  if (id === ADMIN_ID) {
+    if (m.text === '/admin') return showMenu();
+    if (m.text === '/cancel') { adminState = null; return say('বাতিল করা হয়েছে।', [BACK]); }
+    if (adminState && !(m.text === '/start' || m.text === '/stop')) return handleAdminInput(m);
+  }
 
   if (m.text === '/stop') {
     await db.collection('users').doc(id).delete();
@@ -269,40 +550,36 @@ async function handleUpdate(update) {
 }
 
 // ---------- নতুন পোস্ট চেক ----------
+async function fetchEntries(blog) {
+  const res = await fetch(blog + '/feeds/posts/default?alt=json&max-results=5&t=' + Date.now());
+  const data = await res.json();
+  return data.feed.entry || [];
+}
+
+// প্রতিটা ব্লগের শেষ পোস্ট আলাদা করে মনে রাখে
+function metaRef(blog) {
+  return db.doc(blog === BLOG ? 'meta/last' : 'meta/blog_' + Buffer.from(blog).toString('base64url'));
+}
+
+async function markSeen(blog, entry) {
+  await metaRef(blog).set(entry
+    ? { id: entry.id.$t, at: Date.parse(entry.published.$t) }
+    : { id: 'none', at: 0 });
+}
+
 let checking = false;
 async function checkPosts() {
   if (checking) return;
   checking = true;
   try {
-    const metaRef = db.doc('meta/last');
-    const snap = await metaRef.get();
-    const last = snap.exists ? snap.data().id : null;
-
-    const data = await (await fetch(FEED + '&t=' + Date.now())).json();
-    const entries = data.feed.entry || [];
-    if (!entries.length) return;
-    if (!last) { await metaRef.set({ id: entries[0].id.$t }); return; }
-
-    const fresh = [];
-    for (const e of entries) {
-      if (e.id.$t === last) break;
-      fresh.push(e);
-    }
-    if (!fresh.length) return;
-    await metaRef.set({ id: entries[0].id.$t });
-
-    const users = (await db.collection('users').get()).docs.map(d => d.id);
-    const blocked = new Set();
-    for (const e of fresh.reverse()) {
-      const post = buildPost(e);
-      for (const u of users) {
-        if (blocked.has(u)) continue;
-        const res = await sendPost(u, post);
-        if (res === 'blocked') blocked.add(u);
-        await sleep(50);
+    const s = await getSettings();
+    for (const blog of s.blogs) {
+      try {
+        await checkBlog(blog, s);
+      } catch (err) {
+        console.error('checkBlog error:', blog, err);
       }
     }
-    for (const u of blocked) await db.collection('users').doc(u).delete();
   } catch (err) {
     console.error('checkPosts error:', err);
   } finally {
@@ -310,27 +587,74 @@ async function checkPosts() {
   }
 }
 
+async function checkBlog(blog, s) {
+  const snap = await metaRef(blog).get();
+  const last = snap.exists ? snap.data() : null;
+
+  const entries = await fetchEntries(blog);
+  if (!entries.length) return;
+  if (!last) return markSeen(blog, entries[0]);
+
+  const fresh = [];
+  for (const e of entries) {
+    if (e.id.$t === last.id) break;
+    // শেষ পোস্ট মুছে ফেললে পুরনোগুলো যেন আবার না যায়
+    if (last.at && Date.parse(e.published.$t) <= last.at) break;
+    fresh.push(e);
+  }
+  if (!fresh.length) return;
+  await markSeen(blog, entries[0]);
+
+  const users = (await db.collection('users').get()).docs.map(d => d.id);
+  const blocked = new Set();
+  for (const e of fresh.reverse()) {
+    const post = buildPost(e, s.emoji);
+    for (const u of users) {
+      if (blocked.has(u)) continue;
+      const res = await sendPost(u, post);
+      if (res === 'blocked') blocked.add(u);
+      await sleep(50);
+    }
+    if (s.forward) {
+      for (const t of Object.keys(s.targets)) {
+        const res = await sendPost(t, post);
+        if (res !== 'ok') console.log('forward failed:', t, res);
+        await sleep(100);
+      }
+    }
+  }
+  for (const u of blocked) await db.collection('users').doc(u).delete();
+}
+
 // ---------- WebSub (তাৎক্ষণিক সংকেত) ----------
-let lastSub = 0;
-async function subscribeHub() {
+async function subscribeBlog(blog) {
   if (!process.env.RENDER_EXTERNAL_URL) return;
-  if (Date.now() - lastSub < 12 * 3600 * 1000) return; // ১২ ঘণ্টায় একবার নবায়ন
-  lastSub = Date.now();
   try {
     const r = await fetch(HUB, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         'hub.mode': 'subscribe',
-        'hub.topic': TOPIC,
+        'hub.topic': blog + '/feeds/posts/default',
         'hub.callback': process.env.RENDER_EXTERNAL_URL + '/websub/' + SECRET,
         'hub.verify': 'async',
         'hub.lease_seconds': '432000'
       })
     });
-    console.log('WebSub subscribe status:', r.status, (await r.text()).slice(0, 200));
+    console.log('WebSub subscribe:', blog, r.status, (await r.text()).slice(0, 200));
   } catch (e) {
     console.error('WebSub subscribe error:', e);
+  }
+}
+
+let lastSub = 0;
+async function subscribeHub() {
+  if (Date.now() - lastSub < 12 * 3600 * 1000) return; // ১২ ঘণ্টায় একবার নবায়ন
+  lastSub = Date.now();
+  try {
+    for (const blog of (await getSettings()).blogs) await subscribeBlog(blog);
+  } catch (e) {
+    console.error('subscribeHub error:', e);
   }
 }
 
@@ -377,7 +701,8 @@ server.listen(PORT, async () => {
   console.log('Listening on', PORT);
   if (process.env.RENDER_EXTERNAL_URL) {
     const url = process.env.RENDER_EXTERNAL_URL + '/tg/' + SECRET;
-    const r = await fetch(API + '/setWebhook?url=' + encodeURIComponent(url));
+    const r = await fetch(API + '/setWebhook?url=' + encodeURIComponent(url) +
+      '&allowed_updates=' + encodeURIComponent(JSON.stringify(['message', 'callback_query', 'my_chat_member'])));
     console.log('setWebhook:', await r.text());
     subscribeHub();
   }
