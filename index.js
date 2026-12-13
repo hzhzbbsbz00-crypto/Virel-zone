@@ -26,6 +26,7 @@ const SUPPORT_ID = '@Xxx9877_bot';
 const SUPPORT_LINK = 'https://t.me/Xxx9877_bot';
 const CHANNEL_LINK = 'https://t.me/+B5O0rSHQEjVhZWY1';
 const GROUP_LINK = 'https://t.me/sex_group14'; // আড্ডা গ্রুপের লিংক নিজে এখানে বসান, ফাঁকা থাকলে দেখাবে না
+const ALWAYS_USE_POST_LINK = true; // true দিলে "ফুল ভিডিও" লিংকে সবসময় পোস্টের লিংক বসবে
 // ================================================
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -39,7 +40,7 @@ async function tg(method, payload) {
   });
   let j = {};
   try { j = await r.json(); } catch (e) {}
-  return { status: r.status, desc: j.description || '' };
+  return { status: r.status, desc: j.description || '', result: j.result };
 }
 
 function isBlocked(res) {
@@ -48,6 +49,16 @@ function isBlocked(res) {
 
 async function sendText(chat, text) {
   return tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML' });
+}
+
+// লেখা + (ঐচ্ছিক) বাটন সহ মেসেজ
+async function sendMsg(chat, text, rows) {
+  const p = {
+    chat_id: chat, text, parse_mode: 'HTML',
+    link_preview_options: { is_disabled: true }
+  };
+  if (rows && rows.length) p.reply_markup = { inline_keyboard: rows };
+  return tg('sendMessage', p);
 }
 
 // ---------- লেখা ও ছবি বের করা ----------
@@ -73,88 +84,175 @@ function strip(html) {
 function firstImage(e) {
   const html = (e.content && e.content.$t) || '';
   const m = html.match(/<img[^>]+src=["']([^"']+)["']/i);
-  if (m) return m[1].startsWith('//') ? 'https:' + m[1] : m[1];
+  if (m) {
+    const u = m[1].replace(/&amp;/g, '&');
+    return u.startsWith('//') ? 'https:' + u : u;
+  }
   const t = e.media$thumbnail && e.media$thumbnail.url;
   if (t) return t.replace(/\/s\d+(-c)?\//, '/s1600/');
   return null;
 }
 
-// পোস্টের ভেতর থেকে প্রথম বাইরের লিংক (ভিডিও লিংক) বের করে
+// পোস্টের ভেতর থেকে প্রথম বাইরের লিংক বের করে (ছবির লিংক বাদ দিয়ে)
 function findVideoLink(html) {
-  const urls = String(html || '').match(/https?:\/\/[^\s"'<>)]+/g) || [];
-  return urls.find(u => !/blogspot\.|blogger\.com|googleusercontent|google\.com|t\.me|telegram\.me/i.test(u)) || null;
+  const clean = String(html || '').replace(/<img[^>]*>/gi, ' ');
+  const urls = clean.match(/https?:\/\/[^\s"'<>)]+/g) || [];
+  return urls.find(u =>
+    !/blogspot\.|blogger\.com|googleusercontent|google\.com|t\.me|telegram\.me|ibb\.co|imgbb|\.(jpe?g|png|gif|webp)(\?|$)/i.test(u)
+  ) || null;
 }
 
-// ---------- Premium Post Message ----------
+// ---------- ছবি পাঠানো (লিংক → না হলে ডাউনলোড করে আপলোড → file_id মনে রাখা) ----------
+function saveFileId(post, r) {
+  const ph = r.result && r.result.photo;
+  if (ph && ph.length) post.fileId = ph[ph.length - 1].file_id;
+}
+
+async function sendPhotoSmart(chat, post, caption, rows) {
+  const base = { chat_id: chat };
+  if (caption) { base.caption = caption; base.parse_mode = 'HTML'; }
+  if (rows && rows.length) base.reply_markup = { inline_keyboard: rows };
+
+  let r;
+
+  // ১. আগে আপলোড হওয়া ছবির file_id থাকলে সেটা দিয়ে
+  if (post.fileId) {
+    r = await tg('sendPhoto', { ...base, photo: post.fileId });
+    if (r.status === 200 || isBlocked(r)) return r;
+  }
+
+  // ২. ছবির লিংক দিয়ে
+  if (!post.urlFailed) {
+    r = await tg('sendPhoto', { ...base, photo: post.image });
+    if (r.status === 200) { saveFileId(post, r); return r; }
+    if (isBlocked(r)) return r;
+    post.urlFailed = true;
+    console.log('sendPhoto URL failed:', r.desc, '|', post.image);
+  }
+
+  // ৩. নিজে ডাউনলোড করে আপলোড
+  try {
+    if (!post.buf) {
+      const resp = await fetch(post.image, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (!resp.ok) throw new Error('image HTTP ' + resp.status);
+      post.buf = Buffer.from(await resp.arrayBuffer());
+      post.mime = (resp.headers.get('content-type') || 'image/jpeg').split(';')[0];
+    }
+    const ext = post.mime.includes('png') ? 'png' : post.mime.includes('webp') ? 'webp' : 'jpg';
+    const form = new FormData();
+    form.append('chat_id', String(chat));
+    if (caption) { form.append('caption', caption); form.append('parse_mode', 'HTML'); }
+    if (rows && rows.length) form.append('reply_markup', JSON.stringify({ inline_keyboard: rows }));
+    form.append('photo', new Blob([post.buf], { type: post.mime }), 'photo.' + ext);
+
+    const resp2 = await fetch(API + '/sendPhoto', { method: 'POST', body: form });
+    let j = {};
+    try { j = await resp2.json(); } catch (e) {}
+    r = { status: resp2.status, desc: j.description || '', result: j.result };
+    if (r.status === 200) saveFileId(post, r);
+    else console.log('sendPhoto upload failed:', r.desc);
+    return r;
+  } catch (e) {
+    console.log('image download failed:', e.message);
+    return { status: 0, desc: String(e.message) };
+  }
+}
+
+// ---------- Premium Post Message (অংশে অংশে, প্রতিটির নিচে নিজের বাটন) ----------
 function buildPost(e) {
   const link = e.link.find(l => l.rel === 'alternate').href;
   const html = (e.content && e.content.$t) || '';
   const summary = strip(html);
   let title = strip(e.title && e.title.$t);
   if (!title) title = summary.slice(0, 60) || 'নতুন পোস্ট';
-  const videoLink = findVideoLink(html);
+  const videoLink = ALWAYS_USE_POST_LINK ? null : findVideoLink(html);
+  const target = videoLink || link;
 
+  const share = 'https://t.me/share/url?url=' + encodeURIComponent(link) +
+    '&text=' + encodeURIComponent(title);
   const LINE = '━━━━━━━━━━━━━━━━━━━━';
-  let caption =
-    '🔥 <b>FULL VIDEO UPDATE</b> 🔥\n' + LINE + '\n\n' +
-    '📌 <b>' + esc(title) + '</b>\n\n' +
-    '🎬 <b>Full Video দেখুন নিচের লিংকে</b> 👇\n' +
-    '🔗 ' + esc(videoLink || link) + '\n\n' +
-    '🔥 <b>ভিডিও দেখার নিয়ম</b> ⤵️\n' +
-    '📌 ' + esc(HOWTO_LINK) + '\n\n' +
-    '🤖 Support ID: ' + esc(SUPPORT_ID) + '\n\n' +
-    LINE + '\n\n' +
-    '~~~~~<b>I LOVE YOU ALL</b>~~~~~\n\n' +
-    LINE + '\n\n' +
-    '🔥 সবাই একটি করে রিয়েক্ট দিয়ে যাবেন।\n\n';
-  if (GROUP_LINK) {
-    caption += '💬 <b>আড্ডা গ্রুপে যুক্ত হোন</b> ⤵️\n🔗 ' + esc(GROUP_LINK) + '\n\n' + LINE + '\n\n';
-  }
-  caption +=
-    '📢 <b>আমাদের সকল চ্যানেলের আপডেট পেতে যুক্ত থাকুন!</b>\n\n' +
-    'তাই নতুন নতুন ভিডিওর আপডেট পেতে অবশ্যই আমাদের এই চ্যানেলে জয়েন হয়ে থাকুন।\n\n' +
-    '🔗 Channel Link: ' + esc(CHANNEL_LINK) + '\n\n' +
-    LINE + '\n' +
-    '❤️ <b>ধন্যবাদ সবাইকে আমাদের সাথে থাকার জন্য!</b>';
 
-  return { link, title, caption, image: firstImage(e), videoLink };
+  const parts = [];
+
+  // ১. হেডার, শিরোনাম, ফুল ভিডিও
+  parts.push({
+    text:
+      '🔥 <b>FULL VIDEO UPDATE</b> 🔥\n' + LINE + '\n\n' +
+      '📌 <b>' + esc(title) + '</b>\n\n' +
+      '🎬 <b>Full Video দেখুন নিচের লিংকে</b> 👇\n' +
+      '🔗 ' + esc(target),
+    rows: [
+      [{ text: '▶️ ফুল ভিডিও দেখুন', url: target }],
+      [{ text: '📤 শেয়ার', url: share }]
+    ]
+  });
+
+  // ২. ভিডিও দেখার নিয়ম
+  parts.push({
+    text: '🔥 <b>ভিডিও দেখার নিয়ম</b> ⤵️\n📌 ' + esc(HOWTO_LINK),
+    rows: [[{ text: '🎓 ভিডিও দেখার নিয়ম', url: HOWTO_LINK }]]
+  });
+
+  // ৩. সাপোর্ট
+  parts.push({
+    text: '🤖 <b>Support ID:</b> ' + esc(SUPPORT_ID),
+    rows: [[{ text: '💬 সাপোর্ট', url: SUPPORT_LINK }]]
+  });
+
+  // ৪. I LOVE YOU ALL, রিয়েক্ট, (গ্রুপ)
+  let love =
+    LINE + '\n\n~~~~~<b>I LOVE YOU ALL</b>~~~~~\n\n' + LINE + '\n\n' +
+    '🔥 সবাই একটি করে রিয়েক্ট দিয়ে যাবেন।';
+  let loveRows = null;
+  if (GROUP_LINK) {
+    love += '\n\n💬 <b>আড্ডা গ্রুপে যুক্ত হোন</b> ⤵️\n🔗 ' + esc(GROUP_LINK);
+    loveRows = [[{ text: '💬 আড্ডা গ্রুপ', url: GROUP_LINK }]];
+  }
+  parts.push({ text: love, rows: loveRows });
+
+  // ৫. চ্যানেল ও ধন্যবাদ
+  parts.push({
+    text:
+      LINE + '\n\n' +
+      '📢 <b>আমাদের সকল চ্যানেলের আপডেট পেতে যুক্ত থাকুন!</b>\n\n' +
+      'তাই নতুন নতুন ভিডিওর আপডেট পেতে অবশ্যই আমাদের এই চ্যানেলে জয়েন হয়ে থাকুন।\n\n' +
+      '🔗 Channel Link: ' + esc(CHANNEL_LINK) + '\n\n' +
+      LINE + '\n' +
+      '❤️ <b>ধন্যবাদ সবাইকে আমাদের সাথে থাকার জন্য!</b>',
+    rows: [
+      [{ text: '📢 চ্যানেল জয়েন', url: CHANNEL_LINK }],
+      [{ text: '🌐 ব্লগ ভিজিট করুন', url: BLOG }]
+    ]
+  });
+
+  return { link, title, image: firstImage(e), parts };
 }
 
-// ---------- Send Post With Buttons ----------
+// ---------- পোস্ট পাঠানো ----------
 async function sendPost(chat, post) {
-  const share = 'https://t.me/share/url?url=' + encodeURIComponent(post.link) +
-    '&text=' + encodeURIComponent(post.title);
-  const rows = [
-    [{ text: '▶️ ফুল ভিডিও দেখুন', url: post.videoLink || post.link }],
-    [
-      { text: '🎓 ভিডিও দেখার নিয়ম', url: HOWTO_LINK },
-      { text: '💬 সাপোর্ট', url: SUPPORT_LINK }
-    ]
-  ];
-  const third = [{ text: '📢 চ্যানেল জয়েন', url: CHANNEL_LINK }];
-  if (GROUP_LINK) third.push({ text: '💬 আড্ডা গ্রুপ', url: GROUP_LINK });
-  rows.push(third);
-  rows.push([{ text: '📤 শেয়ার', url: share }, { text: '🌐 ব্লগ', url: BLOG }]);
-  const markup = { inline_keyboard: rows };
+  const first = post.parts[0];
+  const rest = post.parts.slice(1);
+  let r;
 
-  // ছবির ক্যাপশনে ১০২৪ অক্ষরের সীমা আছে, বেশি হলে ছবি আলাদা, লেখা আলাদা পাঠায়
-  if (post.image && post.caption.length <= 1000) {
-    const r = await tg('sendPhoto', {
-      chat_id: chat, photo: post.image, caption: post.caption,
-      parse_mode: 'HTML', reply_markup: markup
-    });
-    if (r.status === 200) return 'ok';
-    if (isBlocked(r)) return 'blocked';
-  } else if (post.image) {
-    const r = await tg('sendPhoto', { chat_id: chat, photo: post.image });
-    if (isBlocked(r)) return 'blocked';
+  if (post.image && first.text.length <= 1000) {
+    r = await sendPhotoSmart(chat, post, first.text, first.rows);
+    if (r.status !== 200 && !isBlocked(r)) r = await sendMsg(chat, first.text, first.rows);
+  } else {
+    if (post.image) {
+      const pr = await sendPhotoSmart(chat, post, '', null);
+      if (isBlocked(pr)) return 'blocked';
+    }
+    r = await sendMsg(chat, first.text, first.rows);
   }
-  const r2 = await tg('sendMessage', {
-    chat_id: chat, text: post.caption, parse_mode: 'HTML',
-    reply_markup: markup, link_preview_options: { is_disabled: true }
-  });
-  if (r2.status === 200) return 'ok';
-  return isBlocked(r2) ? 'blocked' : 'error';
+  if (isBlocked(r)) return 'blocked';
+  if (r.status !== 200) return 'error';
+
+  for (const p of rest) {
+    await sleep(40);
+    const x = await sendMsg(chat, p.text, p.rows);
+    if (isBlocked(x)) return 'blocked';
+  }
+  return 'ok';
 }
 
 // ---------- ইউজারের কমান্ড ----------
@@ -276,19 +374,17 @@ const server = http.createServer((req, res) => {
 
   } else if (url.pathname === '/websub/' + SECRET) {
     if (req.method === 'GET') {
-      // হাব যাচাই করছে: challenge ফেরত দিতে হয়
       const challenge = url.searchParams.get('hub.challenge');
       console.log('WebSub verify:', url.searchParams.get('hub.mode'));
       res.statusCode = challenge ? 200 : 404;
       res.end(challenge || '');
     } else {
-      // হাব জানাচ্ছে নতুন পোস্ট হয়েছে
       req.resume();
       req.on('end', () => {
         res.end('ok');
         console.log('WebSub ping received');
-        setTimeout(checkPosts, 3000);   // Blogger ফিড হালনাগাদ হওয়ার জন্য একটু অপেক্ষা
-        setTimeout(checkPosts, 25000);  // না ধরলে আবার
+        setTimeout(checkPosts, 3000);
+        setTimeout(checkPosts, 25000);
       });
     }
 
