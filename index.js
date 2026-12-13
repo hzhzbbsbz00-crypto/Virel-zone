@@ -25,7 +25,7 @@ const HOWTO_LINK = 'https://t.me/mmjhbvj/7';
 const SUPPORT_ID = '@Xxx9877_bot';
 const SUPPORT_LINK = 'https://t.me/Xxx9877_bot';
 const CHANNEL_LINK = 'https://t.me/+B5O0rSHQEjVhZWY1';
-const GROUP_LINK = ''; // আড্ডা গ্রুপের লিংক নিজে এখানে বসান, ফাঁকা থাকলে দেখাবে না
+const GROUP_LINK = 'https://t.me/sex_group14'; // ফাঁকা রাখলে গ্রুপের অংশ দেখাবে না
 const ALWAYS_USE_POST_LINK = false; // true দিলে "ফুল ভিডিও" লিংকে সবসময় পোস্টের লিংক বসবে
 // ================================================
 
@@ -115,23 +115,36 @@ function buildPost(e) {
   const videoLink = ALWAYS_USE_POST_LINK ? null : findVideoLink(html);
   const target = videoLink || link;
 
-  const share = 'https://t.me/share/url?url=' + encodeURIComponent(link) +
-    '&text=' + encodeURIComponent(title);
+  const LINE = '<p>━━━━━━━━━━━━━━━━━━━━</p>';
 
   let body =
     '<h3>🔥 FULL VIDEO UPDATE 🔥</h3>' +
-    '<hr/>' +
-    '<p>📌 <b>' + esc(title) + '</b></p>' +
-    '<p>🎬 <b>Full Video দেখুন নিচের বাটনে</b> 👇</p>' +
-    row(btn('▶️ ফুল ভিডিও', target, 'success'), btn('📤 শেয়ার', share)) +
-    row(btn('🎓 দেখার নিয়ম', HOWTO_LINK), btn('💬 সাপোর্ট', SUPPORT_LINK)) +
-    '<hr/>' +
-    '<p><b>I LOVE YOU ALL</b><br>🔥 সবাই একটি করে রিয়েক্ট দিয়ে যাবেন।</p>' +
-    '<p>📢 নতুন ভিডিওর আপডেট পেতে চ্যানেলে জয়েন থাকুন।<br>🤖 Support ID: ' + esc(SUPPORT_ID) + '</p>' +
-    row(btn('📢 চ্যানেল', CHANNEL_LINK), btn('🌐 ব্লগ', BLOG));
+    LINE +
+    '<p>🎬 Full Video দেখুন নিচের লিংকে 👇</p>' +
+    row(btn('▶️ ফুল ভিডিও', target, 'success')) +
+    '<p>🔥 ভিডিও দেখার নিয়ম ⤵️</p>' +
+    row(btn('📌 দেখার নিয়ম', HOWTO_LINK)) +
+    '<p>🤖 Support ID: ' + esc(SUPPORT_ID) + '</p>' +
+    row(btn('💬 সাপোর্ট', SUPPORT_LINK)) +
+    LINE +
+    '<p>~~~~~I LOVE YOU ALL~~~~~</p>' +
+    LINE +
+    '<p>🔥 সবাই একটি করে রিয়েক্ট দিয়ে যাবেন।</p>';
 
-  if (GROUP_LINK) body += row(btn('💬 আড্ডা গ্রুপ', GROUP_LINK));
-  body += '<p>❤️ <b>ধন্যবাদ সবাইকে!</b></p>';
+  if (GROUP_LINK) {
+    body +=
+      '<p>💬 আড্ডা গ্রুপে যুক্ত হোন ⤵️</p>' +
+      row(btn('🔗 আড্ডা গ্রুপ', GROUP_LINK));
+  }
+
+  body +=
+    LINE +
+    '<p>📢 আমাদের সকল চ্যানেলের আপডেট পেতে যুক্ত থাকুন!</p>' +
+    '<p>তাই নতুন নতুন ভিডিওর আপডেট পেতে অবশ্যই আমাদের এই চ্যানেলে জয়েন হয়ে থাকুন।</p>' +
+    '<p>🔗 Channel Link:</p>' +
+    row(btn('📢 চ্যানেল', CHANNEL_LINK)) +
+    LINE +
+    '<p>❤️ ধন্যবাদ সবাইকে আমাদের সাথে থাকার জন্য!</p>';
 
   return { link, title, target, image: firstImage(e), body };
 }
