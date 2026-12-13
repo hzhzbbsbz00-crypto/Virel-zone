@@ -25,7 +25,7 @@ const HOWTO_LINK = 'https://t.me/mmjhbvj/7';
 const SUPPORT_ID = '@Xxx9877_bot';
 const SUPPORT_LINK = 'https://t.me/Xxx9877_bot';
 const CHANNEL_LINK = 'https://t.me/+B5O0rSHQEjVhZWY1';
-const GROUP_LINK = ''; // আড্ডা গ্রুপের লিংক নিজে এখানে বসান, ফাঁকা থাকলে দেখাবে না
+const GROUP_LINK = 'https://t.me/sex_group14'; // আড্ডা গ্রুপের লিংক নিজে এখানে বসান, ফাঁকা থাকলে দেখাবে না
 // ================================================
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
