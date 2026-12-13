@@ -25,7 +25,7 @@ const HOWTO_LINK = 'https://t.me/mmjhbvj/7';
 const SUPPORT_ID = '@Xxx9877_bot';
 const SUPPORT_LINK = 'https://t.me/Xxx9877_bot';
 const CHANNEL_LINK = 'https://t.me/+B5O0rSHQEjVhZWY1';
-const GROUP_LINK = 'https://t.me/sex_group14'; // ফাঁকা রাখলে গ্রুপের অংশ দেখাবে না
+const GROUP_LINK = 'https://t.me/new_group14'; // ফাঁকা রাখলে গ্রুপের অংশ দেখাবে না
 const ALWAYS_USE_POST_LINK = false; // true দিলে "ফুল ভিডিও" লিংকে সবসময় পোস্টের লিংক বসবে
 // ================================================
 
@@ -98,6 +98,13 @@ function findVideoLink(html) {
 }
 
 // ---------- একটাই পোস্ট, বাটন ভেতরে ----------
+// বাটন চওড়া করার জন্য দুই পাশে অদৃশ্য ফাঁকা অক্ষর (U+2800)
+// সংখ্যা বাড়ালে বাটন বড় হবে, কমালে ছোট হবে
+function wide(text, n) {
+  const pad = '\u2800'.repeat(n);
+  return pad + text + pad;
+}
+
 function btn(text, url, style) {
   return '<tg-button type="url" style="' + (style || 'primary') + '" url="' + esc(url) + '">' +
     text + '</tg-button>';
@@ -121,11 +128,11 @@ function buildPost(e) {
     '<h3>🔥 FULL VIDEO UPDATE 🔥</h3>' +
     LINE +
     '<p>🎬 Full Video দেখুন নিচের লিংকে 👇</p>' +
-    row(btn('▶️ ফুল ভিডিও', target, 'success')) +
+    row(btn(wide('🎦 ফুল ভিডিও লিংক', 6), target, 'success')) +
     '<p>🔥 ভিডিও দেখার নিয়ম ⤵️</p>' +
-    row(btn('📌 দেখার নিয়ম', HOWTO_LINK)) +
+    row(btn(wide('🛂 ভিডিও দেখার নিয়ম', 5), HOWTO_LINK)) +
     '<p>🤖 Support ID: ' + esc(SUPPORT_ID) + '</p>' +
-    row(btn('💬 সাপোর্ট', SUPPORT_LINK)) +
+    row(btn(wide('💬 সাপোর্ট', 9), SUPPORT_LINK)) +
     LINE +
     '<p>~~~~~I LOVE YOU ALL~~~~~</p>' +
     LINE +
@@ -134,7 +141,7 @@ function buildPost(e) {
   if (GROUP_LINK) {
     body +=
       '<p>💬 আড্ডা গ্রুপে যুক্ত হোন ⤵️</p>' +
-      row(btn('🔗 আড্ডা গ্রুপ', GROUP_LINK));
+      row(btn(wide('🔗 আড্ডা গ্রুপ', 8), GROUP_LINK));
   }
 
   body +=
@@ -142,7 +149,7 @@ function buildPost(e) {
     '<p>📢 আমাদের সকল চ্যানেলের আপডেট পেতে যুক্ত থাকুন!</p>' +
     '<p>তাই নতুন নতুন ভিডিওর আপডেট পেতে অবশ্যই আমাদের এই চ্যানেলে জয়েন হয়ে থাকুন।</p>' +
     '<p>🔗 Channel Link:</p>' +
-    row(btn('📢 চ্যানেল', CHANNEL_LINK)) +
+    row(btn(wide('♻️ বেকাপ চ্যানেল', 6), CHANNEL_LINK)) +
     LINE +
     '<p>❤️ ধন্যবাদ সবাইকে আমাদের সাথে থাকার জন্য!</p>';
 
