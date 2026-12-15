@@ -25,7 +25,7 @@ const HOWTO_LINK = 'https://t.me/mmjhbvj/7';
 const SUPPORT_ID = '@Xxx9877_bot';
 const SUPPORT_LINK = 'https://t.me/Xxx9877_bot';
 const CHANNEL_LINK = 'https://t.me/+B5O0rSHQEjVhZWY1';
-const GROUP_LINK = 'https://t.me/new_group14'; // ফাঁকা রাখলে গ্রুপের অংশ দেখাবে না
+const GROUP_LINK = 'https://t.me/sex_group14'; // ফাঁকা রাখলে গ্রুপের অংশ দেখাবে না
 const ALWAYS_USE_POST_LINK = false; // true দিলে "ফুল ভিডিও" লিংকে সবসময় পোস্টের লিংক বসবে
 // ================================================
 
@@ -162,6 +162,12 @@ function conf(key, s) {
   };
 }
 
+// ফুল ভিডিও বাটনে পোস্টের লিংক যাবে, নাকি প্যানেলে দেওয়া লিংক
+function usePostLink(s) {
+  const own = (s.buttons && s.buttons.video) || {};
+  return own.postLink !== undefined ? own.postLink : !own.url;
+}
+
 // এনিমেশন ইমোজি সেট থাকলে সাধারণ ইমোজির জায়গায় সেটা বসে
 function button(key, url, s) {
   const b = BUTTONS[key];
@@ -183,7 +189,7 @@ function buildBody(target, s) {
     '<h3>🔥 FULL VIDEO UPDATE 🔥</h3>' +
     LINE +
     '<p>🎬 Full Video দেখুন নিচের লিংকে 👇</p>' +
-    button('video', conf('video', s).url || target, s) +
+    button('video', target, s) +
     '<p>🔥 ভিডিও দেখার নিয়ম ⤵️</p>' +
     button('howto', conf('howto', s).url, s) +
     '<p>🤖 Support ID: ' + esc(supportId) + '</p>' +
@@ -217,7 +223,8 @@ function buildPost(e, s) {
   let title = strip(e.title && e.title.$t);
   if (!title) title = strip(html).slice(0, 60) || 'নতুন পোস্ট';
   const videoLink = ALWAYS_USE_POST_LINK ? null : findVideoLink(html);
-  const target = conf('video', s).url || videoLink || link;
+  const own = conf('video', s).url;
+  const target = !usePostLink(s) && own ? own : videoLink || link;
 
   return {
     link, title, target, image: firstImage(e),
@@ -441,7 +448,10 @@ async function showButton(key) {
   adminState = null;
   const s = await getSettings();
   const c = conf(key, s);
-  const link = c.url || (key === 'video' ? 'পোস্ট থেকে নিজে নিবে' : 'নেই');
+  const postOn = key === 'video' && usePostLink(s);
+  const link = postOn
+    ? 'পোস্টের লিংক' + (c.url ? '\nসেভ করা লিংক (এখন বন্ধ): ' + c.url : '')
+    : c.url || 'নেই';
   await say(
     '<b>' + BUTTONS[key].icon + ' ' + BUTTONS[key].label + '</b>\n\n' +
     'রং: ' + COLORS[c.style] + '\n' +
@@ -450,7 +460,10 @@ async function showButton(key) {
     [
       Object.entries(COLORS).map(([style, name]) => cb(name, 'bcol:' + key + ':' + style)),
       [cb('➖ ছোট', 'bsize:' + key + ':-2'), cb('➕ বড়', 'bsize:' + key + ':2')],
-      [cb('🔗 লিংক বদলান', 'blink:' + key)],
+      [cb(key === 'video' ? '🔗 চ্যানেল/অন্য লিংক বসান' : '🔗 লিংক বদলান', 'blink:' + key)],
+      ...(key === 'video'
+        ? [[cb(postOn ? '✅ পোস্টের লিংক: চালু' : '❌ পোস্টের লিংক: বন্ধ', 'bpost:video')]]
+        : []),
       [cb('♻️ আগের মতো করুন', 'breset:' + key), cb('👁 টেস্ট পোস্ট', 'test')],
       [cb('⬅️ পেছনে', 'btns')]
     ]
@@ -511,6 +524,17 @@ async function runAdmin(data, message) {
     if (cmd === 'bsize') {
       const pad = conf(key, await getSettings()).pad + Number(value);
       await setButton(key, { pad: Math.min(MAX_PAD, Math.max(0, pad)) });
+      return showButton(key);
+    }
+    if (cmd === 'bpost' && key === 'video') {
+      const s = await getSettings();
+      const on = usePostLink(s);
+      // বন্ধ করতে চাইলে আগে একটা লিংক লাগবে
+      if (on && !conf('video', s).url) {
+        adminState = { type: 'link', key };
+        return say('পোস্টের লিংক বন্ধ করলে কোন লিংক যাবে? চ্যানেল বা অন্য যেকোনো লিংক পাঠান।\n\nবাতিল: /cancel');
+      }
+      await setButton('video', { postLink: !on });
       return showButton(key);
     }
     if (cmd === 'blink') {
@@ -611,7 +635,8 @@ async function handleAdminInput(m) {
     if (/\s/.test(text) || !/^https?:\/\/[^\/]+\.[^\/]+/i.test(url)) {
       return say('⚠️ সঠিক লিংক পাঠান অথবা /cancel দিন।');
     }
-    await setButton(state.key, { url });
+    // ফুল ভিডিওতে নতুন লিংক দিলে পোস্টের লিংক নিজে থেকে বন্ধ হবে
+    await setButton(state.key, state.key === 'video' ? { url, postLink: false } : { url });
     return showButton(state.key);
   }
 
